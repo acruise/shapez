@@ -1,0 +1,28 @@
+\section{Repairs}
+\label{sec:repairs}
+
+Each failure in \S\ref{sec:eval} traces to a decision that uses a convenient statistic in place of the one the decision is about. We propose a replacement for each. One is checked against the constructed inputs; the others are argued and remain unmeasured.
+
+\subsection{Record or map: is the key vocabulary closed?}
+
+The distinction between a record, including a wide or sparse one, and a map is whether the key vocabulary is closed: whether further documents keep introducing keys the analyzer has not seen. Width and the ratio of distinct to per-document keys are proxies for this, and both fail when width and sparsity vary independently of closure. The quantity itself has a classical estimator. Good~\cite{good1953} showed that the probability that the next observation is a previously unseen species is estimated by $\hat M = f_1 / N$, where $N$ is the number of observations and $f_1$ the number of species observed exactly once. For keys, $N$ is the total number of key occurrences at the position and $f_1$ the number of distinct keys seen once. A closed vocabulary drives $\hat M$ toward zero as soon as each key has recurred; a vocabulary of identifiers keeps it near one.
+
+The proposed rule is three-way: record if $\hat M < 0.1$, map if $\hat M > 0.5$, and undecided otherwise, with the undecided case reported as such and the key-format statistics (UUID, digits, timestamp) used to break the tie when they are unanimous. Computed offline over the same key multisets, the rule gives the correct decision in every row of Table~\ref{tab:decisions} that has one, including the wide and sparse records and the UUID maps at $n=3$ and $n=5$. Two further inputs land in the undecided band, and both should: a map keyed by user identifiers drawn from a Zipf distribution, in which heavy hitters recur ($\hat M = 0.48$), and a sparse record with a pool of 500 keys observed over only 100 documents ($\hat M = 0.35$), in which the vocabulary is closed but has not yet been seen to close. The country-code map, which the current rule calls a record, the new rule also calls a record; a map over a closed vocabulary of twelve keys shreds well as twelve columns, so the call is defensible, and the distinction between the two is a matter of naming rather than of storage.
+
+The estimator needs $f_1$, which is exact while the record view holds every key. After the view is full it can be estimated from a cardinality sketch as a discovery rate, the growth in estimated distinct keys per key occurrence over a recent window, which is the same quantity at a coarser grain. Using this rule also separates the cap from the decision. When the view fills on a position whose vocabulary is evidently closed, the right response is to extend the view up to a hard ceiling, since a closed vocabulary bounds its own size, rather than to declare a map.
+
+\subsection{Tuple or bag: are the positions exchangeable?}
+
+A tuple is an array whose positions are not exchangeable, and arity is evidence of neither. The positional view already holds, per index, the scalar-kind histogram and the value statistics. The proposed rule calls an array a tuple when the positional views differ: different kinds or signatures at different indices, or, for a single numeric kind, distributions that differ beyond what sampling explains. An array whose positions are identically distributed and whose length is constant is a \emph{fixed-size list}, which Arrow and Parquet represent directly and which shreds the same way whether one calls it a tuple or a bag. Arity tightness then becomes a secondary test that separates a fixed-size list from a variable one, and a trailing optional position (the 2-D and 3-D points) is a tuple with a nullable last slot, which the positional view can see because the earlier positions are present in every array.
+
+\subsection{Clustering under maps}
+
+The signature conflict of \S\ref{sec:variants} needs map-aware signatures once a position has decided, and accumulator merge to re-key entries recorded before it decided. Until merge exists, a cheaper stopgap is available: an object whose key-format statistics are unanimous for an identifier format can be signed as a map at first sight, which covers UUID- and digit-keyed maps and leaves slug-keyed maps to the general mechanism.
+
+\subsection{The regression suite}
+
+The assertion that \code{wide\_object\_200\_keys} is a map should be inverted, and the sample suite should gain the constructed families of Table~\ref{tab:decisions} as fixtures whose correct answer follows from how they were generated rather than from how the analyzer behaved when they were added. The underlying point applies beyond this project: a fixture corpus that is regenerated and re-accepted whenever the analyzer changes tests consistency, not correctness, and only fixtures with an independent oracle test the latter.
+
+\subsection{Sniffer calibration}
+
+The log-lines candidate should earn positive evidence only from features specific to logs, such as a timestamp or severity token at a consistent column, and its four generic-text features should become refutation-only, so that it wins on text only when nothing more specific is supported. The YAML refutation on brackets should be relaxed to admit flow collections, or replaced with a balance test, since YAML brackets are balanced and prose brackets need not be. More generally, the weights should be fitted on a labeled corpus with a held-out set, which the design already proposes. The experiment above is a crude version of that held-out set and is cheap to repeat; we suggest committing the harness, though not the files.

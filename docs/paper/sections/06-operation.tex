@@ -1,0 +1,50 @@
+\section{Operating Model}
+\label{sec:operation}
+
+\subsection{Streaming and batch}
+
+The same analyzer serves two modes. In streaming mode a long-lived analyzer consumes events as they arrive and is inspected periodically; it is never finished, because finishing consumes the accumulated state. In batch mode a bounded \code{DocumentSource} drives documents into a fresh analyzer under an \code{AnalyzerPolicy} and returns an \code{AnalysisOutcome} that stamps the policy and a description of the source into the result, so that a run is reproducible from its source, its policy and its data. The only source implemented reads directories of JSON Lines files; a time predicate selects files by modification time, and a path prefix (\code{.at(.payload)}) selects a subtree of each document. Sources for object stores, Parquet, Kafka offset ranges and SQL are specified with their dependency costs and are not built.
+
+The distinction the project draws between the modes is who initiates work. A streaming analyzer works at the data's tempo; a batch analyzer works at the caller's, which is what design iteration needs. Every analyzer change so far has been made by running candidate rules against a committed corpus of 14 sample files and reading the difference in reports. The method has a weakness that \S\ref{sec:eval:decisions} exposes: a fixture corpus that is generated to illustrate the analyzer's intended behavior also encodes its authors' mistakes about what that behavior should be.
+
+\subsection{Tiles, epochs and sampling}
+
+The intended storage integration follows JSON Tiles. Input is cut into tiles of about 2{,}048 documents. Within a tile the dictionary (the inferred shape and promoted columns) is frozen, so that a tile can be decoded from its own header. At each tile boundary a tile-local accumulator produces that tile's dictionary and is then merged into a bounded global accumulator that carries memory across tiles. The design cites BTRBlocks~\cite{kuschewski2023} for the observation that choosing an encoding from a sample of about 5\% of values achieves about 98\% of the best achievable compression, and proposes full analysis on about 5\% of documents, assertion evaluation alone on the rest when assertions exist, and a counter increment otherwise, with the rate adjusted by a controller driven by the chaos signal.
+
+None of this is built, and two of the design's claims about it need qualification before it is. The design states that each epoch's dictionary is ``no less informed'' than its predecessor. That holds for an accumulator that only adds evidence. A bounded global accumulator with replacement discards evidence, and the dictionary built from it can be less informed than an earlier one about anything that has been replaced; the claim should be limited to the statistics that are merged without loss. The second concerns the transfer of the BTRBlocks result. Encoding choice is a question about the bulk of a column's values, which a uniform sample estimates well. Structural inference is partly a question about rare shapes: a variant arm present in 0.5\% of documents is absent from a 5\% sample of a 2{,}048-document tile with probability about $0.995^{102} \approx 0.6$. Sampling is the right default for the head of the distribution and the wrong one for anything whose purpose is to notice the tail, including the assertion stream, which the design already exempts from sampling.
+
+\subsection{Supervision}
+
+Where JSON Tiles is unsupervised, \sys{} lets an operator declare assertions: at a path pattern, expect a record, a map, a tuple, a bag or a given type, with a tolerance for violating documents. A violation produces a typed \code{ShapeException} that carries the document ordinal, the full path, an exemplar and the violated assertions. Repeated violations with the same assertion set and the same low-entropy path prefix are grouped into an exception session with an open, delta and close protocol, so that a burst of identical violations reaches a consumer as one session rather than as one alert per document. The types for assertions, exceptions and sessions are implemented and stable; evaluation and emission are not wired into the analyzer.
+
+Aggregate assertions interact with deferral in a way the design states without resolving. The assertion ``\code{.flags} is a record'' is falsified at the document that pushes key cardinality past the map threshold, which means that it is evaluated with a decision rule applied at ingest. The rule used must be the same one the report applies, or the exception stream and the report will disagree about the same position. Since \S\ref{sec:repairs} proposes replacing that rule with one that needs a minimum amount of evidence, aggregate assertions will need the same warm-up.
+
+\subsection{Status}
+
+Table~\ref{tab:status} summarizes what exists.
+
+\begin{table}[t]
+\caption{Status of each mechanism as of December 2026.}
+\label{tab:status}
+\small
+\begin{tabular}{@{}L{0.62\columnwidth}l@{}}
+\toprule
+Mechanism & Status \\
+\midrule
+Event vocabulary, JSON adapter & \landed \\
+Shape language, path and pattern language & \landed \\
+Overflow-routed record/map and positional/bag views & \landed \\
+Report-time decisions, text and protobuf reports & \landed \\
+Leaf variants, signature clustering, chaos bailout & \landed \\
+String formats, skeletons, numeric and epoch statistics & \landed \\
+Batch driver, JSON Lines source, time predicates & \landed \\
+State snapshot and restore; JVM bindings & \landed \\
+Sniffer stages 0--2 (code unit, n-grams, fingerprints) & \landed \\
+Assertion, exception and session types & \partly{} (types only) \\
+Accumulator and state merge & \designed \\
+Cardinality sketches, sampling, tiles, epochs & \designed \\
+Promotion plan, pushdown contract & \designed \\
+Sniffer stages 3--6 (framing, speculative parsing, descent) & \designed \\
+\bottomrule
+\end{tabular}
+\end{table}

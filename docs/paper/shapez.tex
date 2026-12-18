@@ -1,0 +1,82 @@
+% shapez: Deferred Structural Decisions for Shape Inference over Semi-Structured Streams
+%
+% Build:  make   (-> ../target/paper/shapez.pdf)
+%
+% Each section is its own file under sections/, so a section can be
+% dropped by commenting out its \input line below.
+%
+% Prose is soft-wrapped: one line per paragraph.
+
+\documentclass[sigconf,nonacm,screen]{acmart}
+\settopmatter{printfolios=true}
+
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+
+\definecolor{seriesA}{HTML}{257DE0}
+\definecolor{seriesB}{HTML}{F47230}
+\definecolor{inkmuted}{HTML}{666666}
+\definecolor{boxfill}{HTML}{F3F5F8}
+
+\lstdefinestyle{shapez}{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true,
+  breakatwhitespace=true,
+  frame=lines,
+  framesep=3pt,
+  aboveskip=6pt,
+  belowskip=6pt,
+  xleftmargin=2pt,
+  xrightmargin=2pt
+}
+\lstset{style=shapez}
+\emergencystretch=2em
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\sys}{\textsf{shapez}}
+\newcommand{\landed}{Landed}
+\newcommand{\designed}{Designed}
+\newcommand{\partly}{Partial}
+
+\begin{document}
+
+\title{shapez: Deferred Structural Decisions for Shape Inference over Semi-Structured Streams}
+
+\author{Alex Cruise}
+\affiliation{%
+  \institution{Cluonflux}
+  \country{Canada}}
+\email{alex@cluonflux.com}
+
+\begin{abstract}
+Analytical engines now share a standard for storing semi-structured values, the shredded \textsc{variant}, in which frequently used paths are hoisted into typed sub-columns and the rest of each value stays in a binary residual. The standard does not say which paths to shred, and the schema-inference tools that might answer the question decide each structural ambiguity the moment they meet it: an object is a record, an array is a list, a path with two types takes the dominant one. \sys{} is a shape inferencer that defers those decisions. Every object position accumulates a bounded per-key view and a pooled view of all its values at once, and every array position accumulates a per-position view and a pooled one, so that the choice between record and map, and between tuple and bag, is made at report time from evidence rather than at ingest from a prefix. Because the pooled view is itself a full position, the deferral composes: a data-keyed map under another data-keyed map still yields a typed leaf path such as \code{.users.*.events.*.kind}, which existing tools leave in the residual. This paper describes the shape language, the dual-view accumulator and its decision rules, variant emergence by bounded clustering of subtree signatures, and a byte-level syntax sniffer that sits in front of the analyzer. It also tests the implementation against inputs built to break it. The current decision rules misclassify wide records, sparse records and fixed-length bags, and one case is encoded as expected behavior in the regression suite; we trace each failure to a specific statistic and propose replacements, including a record-versus-map rule based on the Good--Turing estimate of unseen key mass that classifies all of the constructed cases correctly. On held-out files the sniffer identifies XML, CSV and JSON at 94--99\% and YAML at 4\%, for a reason we identify.
+\end{abstract}
+
+\keywords{schema inference, semi-structured data, JSON, variant shredding, columnar storage, streaming sketches, grammar induction}
+
+\maketitle
+
+\input{sections/01-introduction}
+\input{sections/02-background}
+\input{sections/03-shape-language}
+\input{sections/04-dual-view}
+\input{sections/05-variants}
+\input{sections/06-operation}
+\input{sections/07-sniffing}
+\input{sections/08-evaluation}
+\input{sections/09-repairs}
+\input{sections/10-related}
+\input{sections/11-limitations}
+\input{sections/12-conclusion}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}

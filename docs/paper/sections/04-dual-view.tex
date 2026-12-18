@@ -1,0 +1,66 @@
+\section{Dual-View Accumulation}
+\label{sec:dualview}
+
+\subsection{The accumulator at a position}
+
+The analyzer keeps an arena of position accumulators addressed by the path of field and index steps that reaches them. An accumulator records the scalar kinds observed (each with string or numeric statistics), and lazily acquires an object part and an array part the first time an object or array is seen there. Table~\ref{tab:acc} lists the state.
+
+\begin{table}[t]
+\caption{State held per position. Caps are the defaults.}
+\label{tab:acc}
+\small
+\begin{tabular}{@{}L{0.30\columnwidth}L{0.62\columnwidth}@{}}
+\toprule
+Part & State \\
+\midrule
+Any position & scalar-kind counts; per kind, string statistics (11 format classes, log-length histogram, Space-Saving top-16 of character-class skeletons) or numeric statistics (range, integrality, sign, a relative-error quantile sketch, epoch-magnitude guess) \\
+Object part & record view: up to $K_r{=}64$ per-key child positions; a pooled \code{map\_value} child; total and per-document key counts; string statistics over the keys \\
+Array part & positional view: up to $K_p{=}32$ per-index child positions; a pooled \code{bag\_value} child; length histogram and quantile sketch; Space-Saving top-16 of element signatures \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+When a key arrives at an object part whose record view is alive and has room, the key gets its own child position. When the view is full, it is marked dead and the key, and every later unseen key, is routed to \code{map\_value}. Arrays behave the same way with positions in place of keys. Every state element is capped, so the memory held per position is bounded independently of stream length and key cardinality (R2). The arena itself grows with the number of distinct positions; that number is bounded by the caps raised to the nesting depth, which is finite for any real input but is not otherwise controlled.
+
+\subsection{Deciding at report time}
+
+No structural decision is stored. The report walks the arena and, at each object part, applies \code{decide\_object}: map if the record view overflowed, or if at least 16 distinct keys have been seen and the distinct count exceeds four times the mean number of keys per object; record otherwise. At each array part \code{decide\_array} chooses tuple if the positional view is alive, the modal length is between 1 and 16, and at least 90\% of arrays have the modal length; bag otherwise. Each decision is printed with the clause that produced it (R4). Because the accumulators persist, a caller can request a report at any point in a stream, and an operator can apply a different rule to the same state without re-reading the input.
+
+\subsection{Recursion under wildcards}
+
+The pooled child of a map is an ordinary position with its own object and array parts. If the values of a map are themselves objects keyed by data, the pooled child's record view overflows in turn, and its own pooled child receives the values one level further down. Nothing in the implementation handles two levels specially; the cascade in Figure~\ref{fig:cascade} is a consequence of the accumulator being defined per position (R3).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  posn/.style={draw, rounded corners=2pt, fill=boxfill, font=\footnotesize\ttfamily, inner sep=3pt, minimum height=12pt},
+  dead/.style={draw=inkmuted, dashed, rounded corners=2pt, font=\footnotesize\ttfamily, text=inkmuted, inner sep=3pt},
+  arr/.style={-{Stealth[length=4pt]}, thin},
+  node distance=6mm and 4mm]
+\node[posn] (root) {.};
+\node[posn, below=of root] (users) {.users};
+\node[dead, below left=5mm and 2mm of users] (uk) {64 per-key children};
+\node[posn, below right=5mm and 2mm of users] (umv) {.users.*};
+\node[posn, below=of umv] (ev) {.users.*.events};
+\node[dead, below left=5mm and 2mm of ev] (ek) {64 per-key children};
+\node[posn, below right=5mm and 2mm of ev] (emv) {.users.*.events.*};
+\node[posn, below=of emv, fill=seriesA!15] (kind) {.users.*.events.*.kind};
+\draw[arr] (root) -- (users);
+\draw[arr, inkmuted, dashed] (users) -- (uk);
+\draw[arr] (users) -- node[right, font=\scriptsize] {overflow} (umv);
+\draw[arr] (umv) -- (ev);
+\draw[arr, inkmuted, dashed] (ev) -- (ek);
+\draw[arr] (ev) -- node[right, font=\scriptsize] {overflow} (emv);
+\draw[arr] (emv) -- (kind);
+\end{tikzpicture}
+\caption{Wildcard injection compounding over two map levels. Each object position keeps a capped record view (dashed) and a pooled child; after overflow, new keys route to the pooled child, whose own dual view repeats the process. The shaded leaf is a promotable typed path.}
+\label{fig:cascade}
+\end{figure}
+
+The reason this matters is statistical. Under a data-keyed step, per-key evidence is sparse by construction: with 1{,}000 documents and 10{,}000 distinct keys, each key is observed a handful of times, too few to infer a shape at the key. The pooled child receives every value, so its evidence is dense. Under two stacked maps with 50 outer and 10 inner keys per document, 1{,}000 documents deliver 500{,}000 observations to the innermost pooled leaf, although the average (outer, inner) pair is observed about once. A rule that stops structural analysis at the first high-cardinality step, as frequency-based extraction does, cannot recover this structure, because no path through the map is individually frequent.
+
+\subsection{Design and implementation differ}
+
+The design documents describe both views as accumulating every observation, with the choice deferred between two complete summaries. The implementation does something weaker, and the difference matters for what deferral buys. Each key is routed to exactly one child: to its own per-key child if it was seen before the record view filled, and to \code{map\_value} otherwise. Keys admitted before overflow continue to route to their per-key children after it. The pooled child therefore sees only the keys that arrived late, and on a map whose first 64 keys are its most frequent ones, the pooled child can be nearly empty. The finalizer compensates when the pooled child is empty by substituting the shape of the most frequent per-key child, which recovers a shape and loses the pooling argument above. Arrays have the same structure: an array decided to be a bag reports its element shape from the signature clusters rather than from a pooled position, because \code{bag\_value} receives only elements at index 32 and beyond.
+
+This is a single missing primitive rather than a scattering of special cases. Folding per-key children into the pooled child at report time needs a \emph{merge} of two position accumulators. So does combining the states of two analyzers that consumed different partitions, which the JVM bindings anticipate for Spark aggregation and which is not implemented. So does re-keying a signature cluster when the position it describes changes its decision (\S\ref{sec:variants}). Every statistic in Table~\ref{tab:acc} is mergeable in principle: counts and histograms add, the quantile sketch merges bucket-wise~\cite{masson2019}, and Space-Saving summaries merge with a bounded loss of accuracy~\cite{agarwal2013}. Merging two positions whose decisions differ, one whose record view overflowed and one whose did not, reduces to merging the surviving per-key children into the pool, which is the same operation again. We regard accumulator merge as the next piece of work on the core, ahead of the sketches and sampling that the project's own plan lists first.

@@ -1,0 +1,16 @@
+# Experiment harnesses for the paper (sections 8 and 9). Not a workspace
+# member; build with CARGO_TARGET_DIR=../../../target to share artifacts.
+[package]
+name = "shapez-paper-experiments"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+shapez = { path = "../../../shapez" }
+shapez-json = { path = "../../../shapez-json" }
+shapez-sniff = { path = "../../../shapez-sniff" }
+serde_json = "1"
+rand = "0.8"
+
+[workspace]

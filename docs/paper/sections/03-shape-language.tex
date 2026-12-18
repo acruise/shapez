@@ -1,0 +1,23 @@
+\section{The Shape Language}
+\label{sec:language}
+
+\subsection{Values, events and paths}
+
+The analyzer consumes an event vocabulary rather than a document type. An adapter reports \code{document\_begin}, scalar events typed as null, bool, i64, u64, f64 or string, begin and end events for arrays and objects, and an \code{object\_key} event before each object member. Splitting numbers into three integer and float kinds at the boundary preserves a distinction that JSON parsers otherwise discard and that a storage type needs. Any syntax whose values lift to this vocabulary is a feedstock; the JSON adapter is 50 lines, and Protobuf, CSV and Avro adapters are specified but not built (R5).
+
+A \code{Path} is a sequence of \code{Field(name)} and \code{Index(i)} steps, and a \code{PathPattern} adds \code{AnyField} and \code{AnyIndex}. Paths are pure location. In particular, a path does not record whether a field step crosses a record field or a map key: \code{.flags.550e8400-\ldots.enabled} is a path, and the fact that \code{.flags} is a map, which makes the canonical pattern \code{.flags.*.enabled}, is a property of the inferred tree at \code{.flags}. Keeping the decision out of the path means that a decision can change without invalidating any path that was recorded under the old one, which is what deferral (R1) requires of the addressing scheme.
+
+\subsection{Shape nodes}
+
+The inferred shape is a tree of \code{ShapeNode}s, each carrying a kind and statistics. Its leaves reuse the closed \code{ValueType} set of the shared \code{\_meta} type system (27 kinds, including integers by width and signedness, decimals, timestamps by precision and zone, UUIDs and IP addresses), so that a promoted column's type is the shape's type with no conversion at the storage boundary. Six further kinds carry what \code{ValueType} cannot:
+\begin{description}
+\item[\code{Variant\{arms\}}] the position holds several shapes across the population;
+\item[\code{Tuple\{positions\}}] a fixed-arity array whose positions have their own shapes;
+\item[\code{Absent}] the position was reached but never held a value;
+\item[\code{Array\{element\}}, \code{Record\{fields\}}, \code{Map\{key, value\}}] compound forms whose children carry shape-language structure, used in place of the corresponding \code{ValueType} only when flattening would lose that structure.
+\end{description}
+A record field carries a nullable flag, and nullability is a property of the containing slot rather than of the type, following the convention of the underlying type system.
+
+\subsection{The grammar view}
+
+A shape tree is a grammar over the language of value trees. A \code{Variant} is a disjunctive production, a \code{Map} is a production that ranges over an unbounded key vocabulary, and a string-format tag is a terminal with a regular sub-grammar. The record-versus-map decision is a state-merging decision in the sense of grammar induction~\cite{stolcke1994}: whether the per-key productions under an object remain distinct or merge into one production over a key alphabet. The analogy has two limits that we state now because both recur. First, the grammar is regular: no node refers to an ancestor, so recursive structures such as expression trees are unrolled to the depth observed. Second, \sys{} does not aim at soundness. Grammar-induction algorithms try to recognize the target language, rare productions included; a shredding plan is concerned with the head of the distribution, and \sys{} folds rare shapes into a residual by design. The decision rules in the present implementation are thresholds rather than description-length comparisons, and \S\ref{sec:repairs} argues that one of them should be replaced with an estimator from the same statistical tradition.

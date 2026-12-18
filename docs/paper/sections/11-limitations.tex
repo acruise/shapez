@@ -1,0 +1,12 @@
+\section{Limitations}
+\label{sec:limits}
+
+\emph{What is not measured.} The paper measures decision rules and the sniffer. It does not measure the claim on which the project's value rests, that a plan derived from \sys{}'s shapes produces smaller files or faster queries than one derived from frequency alone, because no promotion plan is emitted and no storage layer consumes one. The claim is plausible for the map-under-map case, where frequency-based extraction promotes nothing, and unknown elsewhere. A comparison against JSON Tiles' extraction rule on the same inputs, measured as residual bytes and as scan time for a fixed query set, is the experiment the design most needs.
+
+\emph{Constructed inputs.} Every input in Table~\ref{tab:decisions} was built to isolate one decision. Real data mixes them, and the interactions between rules (a sparse record inside an array of variants, say) are untested. The held-out sniffer test uses extension labels and a population skewed toward one vendor.
+
+\emph{Regular shapes.} The shape grammar has no recursion, so recursive data is unrolled to the observed depth and the arena grows with it. A reference kind that lets a position point to an ancestor is the obvious extension and changes the finalizer substantially.
+
+\emph{Adversarial input.} Caps bound per-position state, but the number of positions grows with the product of caps over nesting depth, and nothing bounds depth. A stream crafted with deep, wide, distinct nesting exhausts memory. A global position budget, with overflow into an opaque leaf, would close this.
+
+\emph{Decision stability.} A report is a function of all evidence so far, so a long-running analyzer can change a decision as evidence accumulates, and a storage layout built on the earlier decision becomes stale. The tile model confines the damage to future tiles; it does not tell a consumer that a past decision has reversed. Reports should carry, per decision, the margin by which it was made, so that consumers can tell a settled call from a marginal one.
