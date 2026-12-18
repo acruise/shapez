@@ -1,0 +1,89 @@
+\section{Evaluation}
+\label{sec:eval}
+
+We ask three questions. Do the decision rules make the calls they are meant to make on inputs designed to separate the alternatives? How fast is the unsampled analyzer? Does the sniffer generalize beyond the fixtures it was tuned on? All measurements were taken on a 4-core Intel Xeon at 2.30\,GHz under Linux, with a release build, from the harnesses in \code{docs/paper/experiments}, which drive the public analyzer through the JSON adapter. Each experiment uses a fixed seed and 1{,}000 documents unless stated otherwise.
+
+\subsection{Existing tests}
+
+The workspace has 209 tests, all passing. They cover path round-tripping, the sketches, analyzer decisions on the six schemas of the generated corpus, structural invariants on the 14 committed sample files, state round-tripping, the sniffer's fixture corpus and its chunk-boundary invariance. The sample-file tests assert decisions such as ``\code{wide\_object\_200\_keys} drops its record view'' and ``\code{wide\_array\_200} drops its positional view''. As the next subsection shows, the first of these asserts a misclassification.
+
+\subsection{Decision rules under construction}
+\label{sec:eval:decisions}
+
+We generated inputs from six families, each built so that the correct decision is known, and recorded the decision the analyzer reports at the relevant position. Table~\ref{tab:decisions} gives the results.
+
+\begin{table*}[t]
+\caption{Decisions reported by the current rules on constructed inputs. ``Correct'' is the decision implied by the generating process. The last column gives the Good--Turing missing mass of the key distribution (\S\ref{sec:repairs}), which is the statistic the proposed record-versus-map rule thresholds.}
+\label{tab:decisions}
+\small
+\begin{tabular}{@{}L{0.40\textwidth}llL{0.22\textwidth}r@{}}
+\toprule
+Input & Correct & Reported & Clause & $\hat M$ \\
+\midrule
+Stable record, every document has the same $W$ keys, $W \le 64$ & record & record & stable key set & 0.00 \\
+Stable record, $W = 65$ & record & \textbf{map} & record view overflowed & 0.00 \\
+Stable record, $W = 200$ (the committed sample) & record & \textbf{map} & record view overflowed & 0.00 \\
+Sparse record, 4 of a fixed pool of 20 keys per document & record & \textbf{map} & distinct $\gg$ mean per document & 0.00 \\
+Sparse record, 8 of 40 & record & \textbf{map} & distinct $\gg$ mean per document & 0.00 \\
+Sparse record, 5 of 100 & record & \textbf{map} & record view overflowed & 0.00 \\
+UUID-keyed map, 2 keys per document, $n = 3$ & map & \textbf{record} & stable key set & 1.00 \\
+UUID-keyed map, $n = 5$ & map & \textbf{record} & stable key set & 1.00 \\
+UUID-keyed map, $n = 10$ and $n = 50$ & map & map & ratio; overflow & 1.00 \\
+Counts keyed by 12 country codes, 3 per document & either & record & stable key set & 0.00 \\
+Array of 3, 5 or 16 iid integers & bag & \textbf{tuple} & modal length, share 100\% & --- \\
+Array of 17 iid integers & bag & bag & mode too large & --- \\
+2-D points (80\%) and 3-D points (20\%) & tuple & \textbf{bag} & arity not tight & --- \\
+Array of 5 objects, each with 2 UUID keys & bag of map & \textbf{tuple}; 16 arms & 4{,}984 replacements & --- \\
+Object is \code{\{a,b\}} for 500 documents, then UUID-keyed & variant & map & record view overflowed & --- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Four failure classes appear. \emph{Wide records become maps}, because the memory cap on the record view is also used as a decision threshold: any record with more than 64 fields is called a map however stable its keys are. Telemetry and feature-vector payloads routinely exceed 64 fields. The committed sample \code{wide\_object\_200\_keys} has the same 200 keys in all 200 of its documents, and the regression test that accompanies it asserts the map decision, so the misclassification is protected by the suite. \emph{Sparse records become maps}, because the ratio rule compares the number of distinct keys with the mean number per document, and a record with many optional fields has exactly the large ratio that the rule attributes to data-keyed maps. The two readings differ in whether the key vocabulary is closed, which the rule does not measure. \emph{Fixed-length bags become tuples}, because the tuple rule consults only arity; positional statistics, which are collected, are not used, so an array of five interchangeable tags is reported as a five-position tuple of identical types. Conversely an optional trailing coordinate drives a genuine tuple to bag. \emph{Maps inside arrays defeat clustering}, as described in \S\ref{sec:variants}; in addition the same position is called a tuple because its length happens to be constant.
+
+The small-$n$ map failure is acknowledged in the design documents. The last row, a position that changes from record to map mid-stream, is reported as a map with no trace of the record phase; the design lists variant emergence at the record--map boundary as unbuilt.
+
+\subsection{Throughput}
+
+Table~\ref{tab:throughput} reports single-threaded throughput over five committed samples, with the documents parsed beforehand so that the figure measures the analyzer and the event walk alone. Every document is fully analyzed, since sampling is not implemented. Throughput per byte varies by an order of magnitude with structure: flat records run at about 190\,MB/s and deeply mixed random trees at about 19\,MB/s, because cost is per event and per position rather than per byte. These numbers are best-of-five over 200 documents each and should be read as indicative; we have not profiled the analyzer, and its signature computation allocates a vector per container.
+
+\begin{table}[t]
+\caption{Analyzer throughput, one core, input pre-parsed, no sampling.}
+\label{tab:throughput}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Sample & Bytes/doc & Docs/s & MB/s \\
+\midrule
+\code{record\_stable} & 127 & 1{,}490{,}000 & 190 \\
+\code{polymorphic\_array} & 419 & 246{,}000 & 103 \\
+\code{nested\_wildcards} & 6{,}325 & 15{,}200 & 96 \\
+\code{templated\_skew} & 23{,}124 & 2{,}790 & 65 \\
+\code{random\_tree} & 170 & 113{,}000 & 19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The sniffer on held-out files}
+\label{sec:eval:sniff}
+
+The sniffer's feature weights were set by hand and adjusted until its 26-case fixture corpus ranked correctly, which says nothing about inputs it was not tuned on. We sampled up to 150 files per extension from the file system of the build machine, excluding the repositories under study, labeled each by its extension, and recorded the top candidate. Labels from extensions are noisy, and the population is not representative: 70\% of the YAML files come from one vendor's command-line SDK, and many begin with the same license banner. Table~\ref{tab:sniff} gives the results.
+
+\begin{table}[t]
+\caption{Sniffer top candidate on held-out files, labeled by extension.}
+\label{tab:sniff}
+\small
+\begin{tabular}{@{}lrrL{0.42\columnwidth}@{}}
+\toprule
+Label & $n$ & Correct & Main confusion \\
+\midrule
+XML and SVG & 300 & 99\% & opaque (3) \\
+CSV & 40 & 98\% & log lines (1) \\
+JSON & 150 & 94\% & JSON Lines (5), opaque (4) \\
+INI & 150 & 9\% & log lines (127), opaque (9) \\
+YAML & 279 & 4\% & log lines (266) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The bracket-delimited and delimiter-cadence syntaxes generalize; the line-oriented key--value syntaxes do not. The evidence lists show why. The log-lines candidate collects about 2.5 bits from word spacing, printable ratio, an entropy band and line-length raggedness, four properties shared by nearly all human-readable text, and its only defense against key--value input is a refutation keyed on the density of the bigram \texttt{": "}, which a short YAML file with long values does not reach. The YAML candidate, meanwhile, is refuted by any bracket density above 0.2\%, which flow collections such as \texttt{[GA]} and template placeholders such as \texttt{\{command\}} exceed. This is the failure pattern that the sniffer's design names (\S\ref{sec:sniff}), in the candidate that is permissive by construction: log lines are the parse that succeeds on any text, and the design warns that permissive parsers win survival contests in stage 4, but here the bias has arrived early, in stage 2.

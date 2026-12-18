@@ -1,0 +1,26 @@
+\section{Background and Problem}
+\label{sec:background}
+
+\subsection{What a shredding plan must decide}
+
+Let a \emph{population} be a multiset of documents drawn from one source over some interval, and a \emph{position} a place in a document reachable by a sequence of field and index steps. A shredding plan is a set of positions, each with a storage type, such that values at those positions are written to typed sub-columns and everything else to the residual. Four decisions recur in constructing one.
+
+\emph{Record or map.} An object position whose keys come from a small, recurring vocabulary is a record, and each key is a candidate column. One whose keys are identifiers, timestamps or other data is a map, and the keys belong in a key column while the values share a shape. Treating a map as a record produces one sparse column per key and an unbounded schema. Treating a record as a map discards the per-field typing that made the record worth shredding.
+
+\emph{Tuple or bag.} An array whose positions carry different meanings, such as \code{[name, price, quantity, in\_stock]}, is a tuple and shreds into one column per position. An array of interchangeable elements is a bag and shreds into a list column whose element type is inferred from all positions at once.
+
+\emph{Variant or noise.} A position may hold values of several shapes. When the shapes are few and frequent, as with an event array whose elements are discriminated by a \code{type} field, each shape deserves its own typed columns. When they are many and rare, the position belongs in the residual.
+
+\emph{Format inside a scalar.} A string column that holds UUIDs, timestamps or IP addresses has a narrower physical type than its JSON type suggests, and a planner that knows the format can rewrite comparisons once rather than per row.
+
+None of these can be decided from a single document. Each is a statement about a population, and each can be decided wrongly from a prefix of the population, because the evidence that separates the alternatives (key recurrence, positional heterogeneity, shape frequency) accumulates over many documents.
+
+\subsection{How current tools decide}
+
+Per-record inferencers such as Spark's JSON schema inference and the libraries descended from \code{genson} merge one record type at a time into a running union, widening conflicting primitives to string or to the dominant type~\cite{baazizi2019}. They record no frequencies, so they cannot tell a map from a record with many optional fields, and every key observed anywhere becomes a field. Storage-integrated inference adds frequency: JSON Tiles~\cite{durner2021} partitions the input into tiles of $2^{10}$ to $2^{12}$ documents, mines frequent itemsets of (path, type) pairs within each tile, and extracts frequent paths as columns, with a binary JSON residual for the rest. Its design treats object keys as path components without exception, gives a multi-typed path to its dominant type, and materializes the first few elements of variable-length arrays. A high-cardinality map therefore produces no frequent paths and goes to the residual whole, including any stable structure in its values.
+
+Spoth et al.~\cite{spoth2021} identify the same ambiguity, between objects used as records and objects used as collections, as the main source of imprecision in JSON schema discovery, and resolve it with statistical tests over key and value distributions. \sys{} shares that diagnosis and differs in when the test runs: inside a bounded streaming accumulator that keeps both readings alive, rather than over a materialized collection.
+
+\subsection{Requirements}
+
+The problem statement leads to five requirements, which the rest of the paper uses as a checklist. \textbf{R1}: no structural decision is irrevocable at ingest. \textbf{R2}: state is bounded per position, independent of stream length and key cardinality. \textbf{R3}: structural analysis continues below a map step. \textbf{R4}: every decision carries the statistic that produced it, so that a wrong call can be diagnosed from the report. \textbf{R5}: the analyzer is independent of input syntax, so that a new feedstock is an adapter and not an analyzer change.
